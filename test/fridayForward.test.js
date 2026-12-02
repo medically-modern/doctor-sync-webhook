@@ -35,7 +35,7 @@ function stubFetch(mondayAnswers) {
 
 test("mondayApi.js hooks mondayQuery after the error check and before the return; it is the only Monday call", () => {
   const src = readFileSync(join(SRC, "mondayApi.js"), "utf8");
-  assert.match(src, /const fridayForward = createFridayForward\(\{ env: process\.env, log: console\.log, service: "doctor-sync-webhook" \}\)/);
+  assert.match(src, /const fridayForward = createFridayForward\(\{ env: process\.env, log: console\.log, service: "doctor-sync-webhook", alert: fridayForwardAlert\(\) \}\)/);
   const q = src.slice(src.indexOf("async function mondayQuery("), src.indexOf("async function getItemColumns("));
   const hook = q.indexOf("fridayForward.onMutation({ query, variables, data: data.data })");
   assert.ok(hook > q.lastIndexOf("throw new Error(") && hook < q.indexOf("return data.data;"), "after Monday's errors are checked, before the answer is returned");

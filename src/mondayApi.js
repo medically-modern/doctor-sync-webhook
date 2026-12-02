@@ -7,7 +7,9 @@ const { createFridayForward } = require("./fridayForward");
 // handed to Friday afterwards, exactly as sent, so Friday's copy of the Doctor Database gets the same
 // writes. It runs after Monday's answer, on a timer, and can never fail or delay a Monday call. Off
 // unless FRIDAY_FORWARD=1 (with FRIDAY_URL and FRIDAY_API_KEY); FRIDAY_BOARD_IDS names the boards.
-const fridayForward = createFridayForward({ env: process.env, log: console.log, service: "doctor-sync-webhook" });
+// Its alerts go out in the one alert format (src/alerts.js, §5.134 step 2), runbook docs/alerts.md.
+const { fridayForwardAlert } = require("./alerts");
+const fridayForward = createFridayForward({ env: process.env, log: console.log, service: "doctor-sync-webhook", alert: fridayForwardAlert() });
 
 // The Friday read shadow (fridayShadow.js): every read Monday answers through mondayQuery is handed, with
 // Monday's answer, to Friday's /v2/shadow, which runs the same read on Friday and keeps how the two compare

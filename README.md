@@ -19,6 +19,7 @@ then syncs the changed field to the MM Doctor Database.
 - `PORT` — Server port (auto-set by Railway)
 - `FRIDAY_FORWARD`, `FRIDAY_URL`, `FRIDAY_API_KEY`, `FRIDAY_BOARD_IDS` — the Friday forward (below); off unless `FRIDAY_FORWARD=1`
 - `NTFY_URL`, `NTFY_TOPIC` — optional: where the forward pushes an alert when it gives up on a write
+  Every alert goes through the format helper (`src/alerts.js` → `src/alertFormat.js`) with a kind that has a `docs/alerts.md` entry (§5.134 step 2 in command-center-test).
 - `FRIDAY_SHADOW` — the Friday read shadow (below); off unless `1`. Uses `FRIDAY_URL` / `FRIDAY_API_KEY` (or `FRIDAY_SHADOW_URL` / `FRIDAY_SHADOW_KEY`)
 
 ## The Friday forward
