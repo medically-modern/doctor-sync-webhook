@@ -17,6 +17,22 @@ const {
   DB_BOARD_ID,
 } = require("./columnMap");
 
+const { throttled, safeError } = require("./alertWatch");
+
+// A Doctor Database write that throws is lost: Monday was already told 200, and nothing retries it. Until
+// 2026-12-07 it was only logged. One alert an hour (the next says how many more were only logged), ids only.
+const alertWriteFailed = throttled();
+function writeFailed({ itemId, boardId, dbItemId, columnId, err }) {
+  alertWriteFailed("doctor-db-write-failed", {
+    kind: "doctor-db-write-failed", level: "error", what: "Doctor Database write failed",
+    impact: "A doctor-info change on a pipeline board was not copied to the Doctor Database; nothing retries it.",
+    check: "Railway logs for doctor-sync-webhook ([ERROR] Failed to update), then the Doctor Database entry",
+    detail: `Column ${columnId} -> Doctor Database item ${dbItemId}.\nError: ${safeError(err)}`,
+    ids: { item: itemId, board: boardId, "doctor db item": dbItemId },
+    tags: ["warning"],
+  });
+}
+
 /**
  * Main webhook handler.
  *
@@ -121,6 +137,7 @@ async function handleWebhook(body) {
       console.log(`[SUCCESS] NPI updated for doctor "${dbDoctor.name}"`);
     } catch (err) {
       console.error(`[ERROR] Failed to update NPI for doctor ${dbDoctor.id}:`, err.message);
+      writeFailed({ itemId, boardId: boardIdStr, dbItemId: dbDoctor.id, columnId, err });
     }
     return;
   }
@@ -214,6 +231,7 @@ async function handleWebhook(body) {
     }
   } catch (err) {
     console.error(`[ERROR] Failed to update DB doctor ${dbDoctor.id}:`, err.message);
+    writeFailed({ itemId, boardId: boardIdStr, dbItemId: dbDoctor.id, columnId, err });
   }
 }
 

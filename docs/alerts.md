@@ -8,9 +8,11 @@ Service: **doctor-sync-webhook** (Railway service `doctor-sync-webhook`, code `s
 `friday` for the Friday forward and `friday_shadow`). Monday webhooks arrive on `POST /webhook`. Alerts are built by
 `src/alerts.js` through `src/alertFormat.js` (a port of the reference in command-center-test).
 
-Today this service's only alerts come from the Friday forward (`src/fridayForward.js`, shared byte for byte with
-the other services), which hands Friday every change Monday accepted. Name mismatches and ambiguous offices are
-logged (`[NAME MISMATCH]`, `[AMBIGUOUS]`), not alerted.
+Alerts come from the Friday forward (`src/fridayForward.js`, shared byte for byte with the other services), which
+hands Friday every change Monday accepted, and (since 2026-12-07, `src/alertWatch.js`) from failures that used to be
+only logged: a Doctor Database write that failed, a webhook that threw, a crash, a start without the Monday token.
+Name mismatches and ambiguous offices are logged (`[NAME MISMATCH]`, `[AMBIGUOUS]`), not alerted: they are a
+deliberate skip, not a failure.
 
 **Never, without Josh:** rerun a paid job that failed, write to Monday or production data, or change a Railway variable.
 
@@ -47,3 +49,35 @@ logged (`[NAME MISMATCH]`, `[AMBIGUOUS]`), not alerted.
 - **Do:** `GET /` → `friday`.
 - **Escalate when:** it repeats.
 - **Claude Code:** "Read the last friday-forward-problem alert from doctor-sync-webhook, find the raise() call in fridayForward.js that sent it, and add a kind for it in alerts.js with a docs/alerts.md entry."
+
+## doctor-db-write-failed
+- **What it means:** a doctor-info change on a pipeline board matched a Doctor Database entry, but the write to that entry failed (Monday answered an error, or did not answer). Until 2026-12-07 this was only logged. One alert an hour; the next says how many more were only logged.
+- **Impact:** that change is not on the Doctor Database. Monday was already told 200 for the webhook, so nothing retries it.
+- **Is it us?** The Error line says. A Monday 5xx or timeout = Monday; "invalid value" or a column error = a value this service built (a bug, or the Doctor Database column changed); 401 = `MONDAY_API_TOKEN`.
+- **Do:** open the Doctor Database item in the alert's Ids and copy the change from the source item by hand, or re-save the source column (that sends the webhook again). Fix the cause if it is a bug.
+- **Escalate when:** several in a row, or the same column error keeps coming.
+- **Claude Code:** "Read the last doctor-db-write-failed alerts from doctor-sync-webhook (ntfy skill), find the [ERROR] lines in its Railway logs, and tell me the cause and which Doctor Database items need the change copied by hand (read-only, no Monday writes)."
+
+## webhook-failed
+- **What it means:** handling a Monday webhook threw before it got to a write: usually reading the source item or searching the Doctor Database failed (Monday down, a bad token), or a bug. One alert an hour; the next says how many more were only logged.
+- **Impact:** that doctor-info change was not copied to the Doctor Database; Monday was told 200 and does not retry.
+- **Is it us?** The Error line says. "Monday API error" or a fetch/JSON error = Monday or `MONDAY_API_TOKEN`; a TypeError = a bug here.
+- **Do:** check Monday's status and the token; for a bug, read the stack in the Railway logs and fix it. Re-save the source column on the items in the alert (and the logs) to sync them again.
+- **Escalate when:** it repeats for more than an hour.
+- **Claude Code:** "Read the last webhook-failed alerts from doctor-sync-webhook (ntfy skill), check its Railway logs for [ERROR] Unhandled webhook error, and tell me whether Monday, the token or our code is at fault."
+
+## process-crashed
+- **What it means:** an uncaught exception or unhandled promise rejection; the process exits 1 (as Node always did) and Railway restarts it. This alert carries the error.
+- **Impact:** a webhook being processed at that moment was dropped (its change not synced).
+- **Is it us?** Yes: a bug, or a dependency throwing outside a try.
+- **Do:** read the stack in the Railway logs; check `GET /` answers after the restart.
+- **Escalate when:** it repeats (a crash loop).
+- **Claude Code:** "Read the last process-crashed alert for doctor-sync-webhook, find the stack in Railway's logs, find the cause in the code and propose a fix."
+
+## started-without-config
+- **What it means:** the service started without `MONDAY_API_TOKEN`, so every Monday call fails.
+- **Impact:** no doctor-info change syncs to the Doctor Database until it is set (each webhook will also alert `webhook-failed`).
+- **Is it us?** Yes: a Railway variable is missing.
+- **Do:** tell Josh; only he changes Railway variables.
+- **Escalate when:** always.
+- **Claude Code:** "Check (names only, never values) which Railway variables doctor-sync-webhook has, and whether MONDAY_API_TOKEN is among them."
