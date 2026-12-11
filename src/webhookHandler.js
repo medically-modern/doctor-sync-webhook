@@ -160,7 +160,10 @@ async function handleWebhook(body) {
 
   // 5. Safety check: NPI matched, but does the name match? Credentials
   //    ("Allyson Quinn, PA-C" vs "Allyson Quinn") don't count as a difference.
-  const named = byNpi.filter((d) => namesMatch(sourceDoctorName, d.name));
+  // A Doctor Name edit is copied only on the strict rule, so a misspelling on one patient's item never
+  // renames the doctor's entry; every other column goes by sameDoctor.
+  const nameEdit = mapSourceToDb(columnId)?.isItemName;
+  const named = byNpi.filter((d) => (nameEdit ? namesMatch : sameDoctor)(sourceDoctorName, d.name));
   if (named.length === 0) {
     console.warn(
       `[NAME MISMATCH] NPI=${npi} matched DB doctor "${byNpi[0].name?.trim() || ""}" but source has "${sourceDoctorName}" — SKIPPING UPDATE`
@@ -346,6 +349,66 @@ function namesMatch(name1, name2) {
   return t1[0] === t2[0] && t1[t1.length - 1] === t2[t2.length - 1];
 }
 
+/**
+ * Is the Doctor Database entry the NPI found the doctor named on the patient's item? namesMatch, or the
+ * gateway's rule for the same question (sameLastName below). 2026-12-11: a misspelt first name
+ * ("Akanshaya Goyal" in the Doctor Database, "Akankasha Goyal" on the NPI registry and the referral) skipped
+ * every update for that doctor, while the gateway's find-or-create had already accepted the same pair.
+ * Both names need a first and a last name for the looser rule: "Anh" alone never matches "Anh Do".
+ * Not used for an edit of the Doctor Name itself (see the caller): a name is only copied on namesMatch.
+ */
+function sameDoctor(sourceName, dbName) {
+  if (namesMatch(sourceName, dbName)) return true;
+  const n1 = normalizeName(sourceName), n2 = normalizeName(dbName);
+  if (n1.split(" ").length < 2 || n2.split(" ").length < 2) return false;
+  return sameLastName(sourceName, dbName);
+}
+
+// ── A copy of the gateway's sameName (command-center-test services/monday-gateway/doctorFindOrCreate.mjs,
+// 2026-11-24): the last name (the word before a comma, else the last word, credentials and Jr/Sr/II dropped)
+// of either name appears in the other, allowing a slip of 1 letter (4-5 letter names) or 2 (6+). Measured
+// there on the board: of 80 differently written name pairs sharing an NPI, the 6 it refuses are 5 different
+// people on one NPI and 1 married name; 0.2% of random pairs of different doctors pass. Unlike the gateway,
+// a blank name is never a match here (the caller skips a blank before asking).
+const NAME_DROP = new Set(("md do np pa pc dnp fnp aprn arnp crnp cnp anp pnp rn bsn msn phd mph mba ms ma cde cdces " +
+  "facp face facs faap pac c bc dds dmd dpm od rph pt dpt ot cnm mbbs lcsw pharmd psyd apn nurse practitioner dr " +
+  "jr sr ii iii iv").split(" "));
+
+function nameParts(name) {
+  const s = String(name || "").toLowerCase().trim().replace(/^dr\.?\s+/, "");
+  const keep = (t) => t && t.length > 1 && !NAME_DROP.has(t);
+  let last = null;
+  if (s.includes(",")) {
+    const before = s.split(",")[0].replace(/[^a-z\s-]/g, " ").split(/\s+/).filter(keep);
+    if (before.length) last = before[before.length - 1];
+  }
+  const toks = s.split(/[^a-z-]+/).filter(keep);
+  if (!toks.length) return { toks: new Set(), last: null };
+  if (last == null) last = toks[toks.length - 1];
+  const all = new Set();
+  for (const t of toks) { all.add(t); for (const x of t.split("-")) if (keep(x)) all.add(x); }
+  return { toks: all, last: last.split("-").pop() };
+}
+
+function lev(a, b) {
+  let prev = Array.from({ length: b.length + 1 }, (_, j) => j);
+  for (let i = 1; i <= a.length; i++) {
+    const cur = [i];
+    for (let j = 1; j <= b.length; j++) cur.push(Math.min(prev[j] + 1, cur[j - 1] + 1, prev[j - 1] + (a[i - 1] === b[j - 1] ? 0 : 1)));
+    prev = cur;
+  }
+  return prev[b.length];
+}
+const closeWord = (x, y) => x === y || (Math.min(x.length, y.length) >= 4 && lev(x, y) <= (Math.min(x.length, y.length) >= 6 ? 2 : 1));
+
+function sameLastName(a, b) {
+  const A = nameParts(a), B = nameParts(b);
+  if (!A.toks.size || !B.toks.size) return false;
+  for (const t of B.toks) if (closeWord(A.last, t)) return true;
+  for (const t of A.toks) if (closeWord(B.last, t)) return true;
+  return false;
+}
+
 /** "1150 Saint Nicholas Ave Fl 2, New York, NY 10032" -> { street: "1150 saint", zip: "10032" } */
 function addressKey(text) {
   const t = String(text || "").toLowerCase();
@@ -396,4 +459,4 @@ function pickLocation(entries, sourceItem, changedColumnId) {
   return { entry: null, why: used.length ? `${left.length} still match on ${used.join(" + ")}` : "none matches the patient's clinic address, clinic, fax or phone" };
 }
 
-module.exports = { handleWebhook, namesMatch, pickLocation };
+module.exports = { handleWebhook, namesMatch, sameDoctor, pickLocation };

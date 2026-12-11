@@ -254,3 +254,13 @@ test("of several entries under an NPI, only the ones with the patient's doctor n
   await edit(COL.fax);
   assert.deepEqual(writes.map((w) => w.itemId), ["561"]);
 });
+
+test("a misspelt first name in the directory no longer blocks the patient's edits (Goyal, 2026-12-11), but is never renamed from a patient's item", async () => {
+  directory = [directoryEntry("540", "Akanshaya Placeholder", { npi: "1000000040" })];
+  sourceItem({ [COL.npi]: { text: "1000000040" }, [COL.name]: { text: "Akankasha Placeholder" }, [COL.fax]: faxValue("2125550140@rcfax.com") });
+  await edit(COL.fax);
+  assert.equal(writes.length, 1);
+  assert.equal(writes[0].itemId, "540");
+  await edit(COL.name);
+  assert.equal(writes.length, 1, "the Doctor Name edit is not copied");
+});
